@@ -1,0 +1,1000 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>流墨实验室 · Ink Lab</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body {
+    font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: #08090f; color: #e8ecf4;
+  }
+  #ink-canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+
+  /* ⑤ 宿主装饰层 */
+  .glow-bg {
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: min(52vw, 560px); height: min(52vw, 560px); z-index: 1; pointer-events: none;
+    background: radial-gradient(circle, rgba(160, 32, 255, .09) 0%, rgba(160, 32, 255, .025) 42%, transparent 70%);
+    animation: softPulse 7.5s ease-in-out infinite;
+  }
+  @keyframes softPulse {
+    0%, 100% { opacity: .78; transform: translate(-50%, -50%) scale(1); }
+    50% { opacity: .96; transform: translate(-50%, -50%) scale(1.035); }
+  }
+  .grain {
+    position: fixed; inset: 0; z-index: 2; pointer-events: none;
+    background-image: radial-gradient(rgba(160, 32, 255, .45) .55px, transparent .65px);
+    background-size: 3px 3px; opacity: .035;
+  }
+  .title { position: fixed; inset: 0; display: grid; place-items: center; z-index: 10; pointer-events: none; text-align: center; }
+  .title h1 {
+    margin: 0; font-size: clamp(3rem, 9vw, 6.5rem); font-weight: 900;
+    letter-spacing: .1em; color: #fff; mix-blend-mode: difference;
+  }
+  .title p { margin: .7em 0 0; font-size: 11px; letter-spacing: .45em; color: rgba(255,255,255,.55); mix-blend-mode: difference; }
+  body.no-blend .title h1, body.no-blend .title p { mix-blend-mode: normal; }
+
+  /* ③ 遥测面板(左上) */
+  #tv-panel {
+    position: fixed; top: 16px; left: 16px; z-index: 20; width: 248px;
+    font: 11px/1.8 ui-monospace, "Cascadia Code", Consolas, monospace;
+    background: rgba(10, 13, 24, .78); border: 1px solid rgba(255,255,255,.09);
+    border-radius: 12px; padding: 10px 12px; backdrop-filter: blur(10px);
+    color: #aeb6c8; box-shadow: 0 8px 32px rgba(0,0,0,.35); user-select: none;
+  }
+  .tv-title { color: #fff; font-weight: 700; margin-bottom: 4px; letter-spacing: .06em; }
+  .trow { display: flex; justify-content: space-between; gap: 8px; }
+  .trow b { color: #f2f5fb; font-weight: 600; white-space: nowrap; }
+  #tv-sw { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #555; margin-right: 5px; vertical-align: -1px; }
+  .bar-wrap { height: 3px; border-radius: 99px; background: rgba(255,255,255,.08); margin: 5px 0 6px; overflow: hidden; }
+  #tv-bar { height: 100%; width: 0; background: linear-gradient(90deg, #4cc9f0, #9b5de5); }
+
+  /* 实验室参数面板(右侧) */
+  #lab {
+    position: fixed; top: 16px; right: 16px; bottom: 16px; width: 300px; z-index: 20;
+    overflow-y: auto; overscroll-behavior: contain;
+    font: 11px/1.6 ui-monospace, "Cascadia Code", Consolas, monospace;
+    background: rgba(10, 13, 24, .82); border: 1px solid rgba(255,255,255,.09);
+    border-radius: 14px; padding: 12px 14px 14px; backdrop-filter: blur(10px);
+    color: #aeb6c8; box-shadow: 0 8px 32px rgba(0,0,0,.35);
+    scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.18) transparent;
+  }
+  #lab::-webkit-scrollbar { width: 6px; }
+  #lab::-webkit-scrollbar-thumb { background: rgba(255,255,255,.18); border-radius: 99px; }
+  .lab-head { color: #fff; font-weight: 700; font-size: 12px; margin-bottom: 8px; letter-spacing: .06em; }
+  .lab-head span { color: #7c8598; font-weight: 400; }
+
+  .presets { display: flex; gap: 6px; margin-bottom: 10px; }
+  .presets button {
+    flex: 1; font: 11px/1 inherit; font-family: inherit; padding: 7px 0; border-radius: 8px;
+    border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: #e8ecf4; cursor: pointer;
+  }
+  .presets button:hover { background: rgba(255,255,255,.14); }
+  .presets button.active { background: rgba(76, 201, 240, .22); border-color: rgba(76, 201, 240, .55); color: #fff; }
+
+  #lab section { margin: 10px 0 4px; padding: 6px 0 2px 10px; border-left: 3px solid var(--lc, #5685f5); }
+  #lab section h3 {
+    margin: 0 0 2px; font-size: 11px; color: #fff; letter-spacing: .04em;
+    display: flex; justify-content: space-between; align-items: baseline; gap: 6px;
+  }
+  #lab section h3 span { color: #7c8598; font-weight: 400; font-size: 10px; text-align: right; }
+
+  .ctl { margin: 7px 0; }
+  .ctl .row1 { display: flex; justify-content: space-between; align-items: baseline; }
+  .ctl label { color: #c3cad9; }
+  .ctl output { color: #fff; font-weight: 600; }
+  .ctl input[type="range"] { width: 100%; margin: 3px 0 0; accent-color: #4cc9f0; height: 14px; }
+  .ctl input[type="checkbox"] { accent-color: #4cc9f0; width: 14px; height: 14px; vertical-align: -2px; }
+  .ctl select {
+    width: 100%; margin-top: 3px; font: inherit; color: #e8ecf4;
+    background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.14);
+    border-radius: 6px; padding: 4px 6px;
+  }
+  .ctl select option { background: #141826; }
+  .toggle-row { display: flex; justify-content: space-between; align-items: center; }
+  .hint { color: #66708a; font-size: 10px; line-height: 1.5; margin: 2px 0 6px; }
+
+  /* 底部按钮 */
+  .controls { position: fixed; left: 16px; bottom: 18px; z-index: 20; display: flex; gap: 8px; }
+  .controls button {
+    font: 12px/1 inherit; font-family: inherit; padding: 8px 16px; border-radius: 999px;
+    border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.07); color: #e8ecf4;
+    cursor: pointer; backdrop-filter: blur(8px);
+  }
+  .controls button:hover { background: rgba(255,255,255,.16); }
+
+  #tip { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 19;
+    font-size: 11px; letter-spacing: .2em; color: rgba(255,255,255,.35); pointer-events: none; }
+
+  /* 浅色模式 */
+  body.light #tv-panel, body.light #lab {
+    background: rgba(250, 249, 253, .85); border-color: rgba(20, 16, 38, .1); color: #5d5871;
+  }
+  body.light .tv-title, body.light .trow b, body.light .lab-head,
+  body.light #lab section h3, body.light .ctl label, body.light .ctl output { color: #241f33; }
+  body.light .ctl select { background: rgba(255,255,255,.7); color: #241f33; border-color: rgba(20,16,38,.16); }
+  body.light .controls button { background: rgba(255,255,255,.65); border-color: rgba(20,16,38,.14); color: #241f33; }
+  body.light #tip { color: rgba(40, 30, 60, .4); }
+
+  /* 降级 */
+  html.no-fluid #ink-canvas, html.no-fluid .glow-bg, html.no-fluid .grain { display: none; }
+  html.no-fluid body {
+    background:
+      radial-gradient(ellipse at 70% 35%, rgba(155, 93, 229, .22), transparent 60%),
+      radial-gradient(ellipse at 30% 65%, rgba(76, 201, 240, .16), transparent 55%),
+      #fcfaff;
+  }
+  @media (max-width: 900px) {
+    #lab { display: none; }
+    #lab.show { display: block; top: auto; bottom: 70px; max-height: 60vh; }
+    #tv-panel { display: none; }
+  }
+</style>
+</head>
+<body>
+  <canvas id="ink-canvas"></canvas>
+  <div class="glow-bg" id="glow-bg"></div>
+  <div class="grain" id="grain"></div>
+
+  <div class="title" aria-hidden="true">
+    <div>
+      <h1>流墨</h1>
+      <p>INK FLUID LAB &middot; 参数即层级</p>
+    </div>
+  </div>
+
+  <!-- ③ 交互层遥测 -->
+  <aside id="tv-panel" aria-label="pointermove 遥测">
+    <div class="tv-title">pointermove &rarr; ink &middot; 遥测</div>
+    <div class="trow"><span>&Delta; (dx, dy)</span><b id="tv-delta">0.0000, 0.0000</b></div>
+    <div class="trow"><span>注入速度 (&Delta;&times;F)</span><b id="tv-force">&mdash;</b></div>
+    <div class="trow"><span>本帧合并 / 色号</span><b id="tv-misc2">0</b></div>
+    <div class="trow"><span>墨色</span><b><i id="tv-sw"></i><span id="tv-hex">#&mdash;</span></b></div>
+    <div class="bar-wrap"><div id="tv-bar"></div></div>
+    <div class="trow"><span>fps / dpr</span><b id="tv-fps">&mdash;</b></div>
+    <div class="trow"><span>网格 sim &rarr; dye</span><b id="tv-res">&mdash;</b></div>
+    <div class="trow"><span>splat 总数</span><b id="tv-splats">0</b></div>
+    <div class="trow"><span>画布中心亮度</span><b id="tv-probe">0</b></div>
+    <div class="trow"><span>发射器 / 合并</span><b id="tv-misc">关 / 开</b></div>
+    <div class="trow"><span>引擎</span><b id="tv-status">初始化&hellip;</b></div>
+  </aside>
+
+  <!-- 参数实验室:五个层级 -->
+  <aside id="lab" aria-label="流墨实验室参数面板">
+    <div class="lab-head">流墨实验室 <span>调参数 &rarr; 看层级</span></div>
+
+    <div class="presets" role="group" aria-label="跨层预设">
+      <button data-preset="ink" class="active">流墨</button>
+      <button data-preset="smoke">烟雾</button>
+      <button data-preset="fire">火焰</button>
+    </div>
+    <div class="hint">预设 = 跨层配方:同一求解器,换注入/耗散/渲染参数,得到不同"效果方向"。</div>
+
+    <section style="--lc:#5685f5">
+      <h3>&#9312; 数值求解层 <span>平流 &middot; 压力 &middot; 涡量</span></h3>
+      <div class="ctl" title="涡量约束强度:把微小旋转放大成卷丝。调到 0 对比:墨变得顺滑无旋涡。">
+        <div class="row1"><label>涡量强度 curl</label><output>28</output></div>
+        <input type="range" data-key="curl" min="0" max="50" step="1" value="28">
+      </div>
+      <div class="ctl" title="Jacobi 压力迭代次数:保证速度场无散(不可压缩)。调到 0 对比:墨会凭空膨胀、发虚。">
+        <div class="row1"><label>压力迭代 iters</label><output>20</output></div>
+        <input type="range" data-key="pressureIters" min="0" max="40" step="1" value="20">
+      </div>
+      <div class="ctl" title="动量衰减:速度每帧残留的比例倒数。越大墨动得越懒(烟),越小冲得越远(水)。">
+        <div class="row1"><label>速度耗散</label><output>0.25</output></div>
+        <input type="range" data-key="velocityDiss" min="0.05" max="3" step="0.05" value="0.25">
+      </div>
+      <div class="ctl" title="染料消散:墨停留多久。烟雾要久(0.12),火焰要快(1.7)。">
+        <div class="row1"><label>墨耗散</label><output>0.90</output></div>
+        <input type="range" data-key="densityDiss" min="0.05" max="3" step="0.05" value="0.9">
+      </div>
+      <div class="ctl" title="浮力:按染料浓度给速度场加向上的力。墨=0(不上升),烟/火>0(自然上飘)。这是给求解器加的扩展项。">
+        <div class="row1"><label>浮力 buoyancy</label><output>0</output></div>
+        <input type="range" data-key="buoyancy" min="0" max="500" step="10" value="0">
+      </div>
+      <div class="ctl" title="模拟网格密度:速度场分辨率。调低=更糊更省,调高=细节更多。">
+        <div class="row1"><label>模拟网格 sim</label><output>128</output></div>
+        <select data-key="simRes" data-num>
+          <option value="64">64 &middot; 极糊</option>
+          <option value="96">96</option>
+          <option value="128" selected>128 &middot; 默认</option>
+          <option value="192">192</option>
+          <option value="256">256 &middot; 细节</option>
+        </select>
+      </div>
+      <div class="ctl" title="染料场分辨率:墨的清晰度。">
+        <div class="row1"><label>染料网格 dye</label><output>1024</output></div>
+        <select data-key="dyeRes" data-num>
+          <option value="256">256</option>
+          <option value="512">512</option>
+          <option value="1024" selected>1024 &middot; 默认</option>
+        </select>
+      </div>
+    </section>
+
+    <section style="--lc:#f6cc4b">
+      <h3>&#9313; 注入层 <span>splat &middot; 唯一进墨入口</span></h3>
+      <div class="ctl" title="位移→速度的放大倍数:你划得越快,墨被推得越猛。">
+        <div class="row1"><label>力度 force</label><output>6000</output></div>
+        <input type="range" data-key="force" min="500" max="15000" step="100" value="6000">
+      </div>
+      <div class="ctl" title="splat 高斯斑半径:笔触粗细。">
+        <div class="row1"><label>笔触半径 radius</label><output>0.22</output></div>
+        <input type="range" data-key="splatRadius" min="0.05" max="0.6" step="0.01" value="0.22">
+      </div>
+      <div class="ctl" title="每次注入的墨浓度:叠加多次会变浓。">
+        <div class="row1"><label>墨浓度 k</label><output>1.00</output></div>
+        <input type="range" data-key="inkStrength" min="0.1" max="2" step="0.05" value="1">
+      </div>
+      <div class="ctl" title="点击绽放时向外的包瓣数量。">
+        <div class="row1"><label>绽放瓣数</label><output>9</output></div>
+        <input type="range" data-key="burstN" min="5" max="24" step="1" value="9">
+      </div>
+      <div class="ctl" title="绽放时每瓣的初速度。">
+        <div class="row1"><label>绽放力度</label><output>1150</output></div>
+        <input type="range" data-key="burstForce" min="300" max="2500" step="100" value="1150">
+      </div>
+    </section>
+
+    <section style="--lc:#38c995">
+      <h3>&#9314; 交互层 <span>pointer &rarr; &Delta; &rarr; 注入</span></h3>
+      <div class="ctl" title="小于该位移的 pointermove 被视为抖动丢弃。调 0 = 全部接受。">
+        <div class="row1"><label>&Delta; 阈值</label><output>0.0005</output></div>
+        <input type="range" data-key="threshold" min="0" max="0.01" step="0.0001" value="0.0005" data-dec="4">
+      </div>
+      <div class="ctl" title="把一帧内多个 pointermove 合并成一次注入。关掉对比:墨快速过饱和(输入频率高于帧率)。">
+        <div class="toggle-row"><label>同帧合并</label><input type="checkbox" data-key="merge" checked></div>
+      </div>
+      <div class="ctl" title="每走多少步换一次墨色:越小换色越快。">
+        <div class="row1"><label>换色步数</label><output>40</output></div>
+        <input type="range" data-key="colorCycle" min="1" max="160" step="1" value="40">
+      </div>
+      <div class="ctl" title="自动发射器:不碰鼠标也能看效果。巡游=利萨茹曲线画墨;烟囱=底部持续冒(配浮力即为烟/火)。">
+        <div class="row1"><label>自动发射器</label><output>off</output></div>
+        <select data-key="emitter">
+          <option value="off" selected>off &middot; 关</option>
+          <option value="tour">tour &middot; 巡游画墨</option>
+          <option value="chimney">chimney &middot; 底部烟囱</option>
+        </select>
+      </div>
+    </section>
+
+    <section style="--lc:#ff9848">
+      <h3>&#9315; 渲染显色层 <span>bloom &middot; 模式 &middot; 视图</span></h3>
+      <div class="ctl" title="显示什么:正常渲染 / 原始染料场(跳过 bloom、暗角、深浅模式)/ 速度场可视化(看不可见的速度)。">
+        <div class="row1"><label>视图 view</label><output>正常</output></div>
+        <select data-key="view" data-num>
+          <option value="0" selected>0 &middot; 正常渲染</option>
+          <option value="1">1 &middot; 原始染料场</option>
+          <option value="2">2 &middot; 速度场可视化</option>
+        </select>
+      </div>
+      <div class="ctl" title="泛光强度:亮部溢出的光晕。火焰配方=1.8。">
+        <div class="row1"><label>bloom 强度</label><output>0.90</output></div>
+        <input type="range" data-key="bloomI" min="0" max="2.5" step="0.05" value="0.9">
+      </div>
+      <div class="ctl" title="bloom 亮度阈值:低于它的亮度不参与泛光。">
+        <div class="row1"><label>bloom 阈值</label><output>0.55</output></div>
+        <input type="range" data-key="bloomTh" min="0.2" max="0.95" step="0.01" value="0.55">
+      </div>
+      <div class="ctl" title="暗角:四角压暗程度,0 = 无。">
+        <div class="row1"><label>暗角</label><output>0.28</output></div>
+        <input type="range" data-key="vignette" min="0" max="1" step="0.02" value="0.28">
+      </div>
+      <div class="ctl" title="抖动去色带:消除渐变上的条纹。关掉在深色背景上观察色带。">
+        <div class="toggle-row"><label>抖动去色带</label><input type="checkbox" data-key="dither" checked></div>
+      </div>
+      <div class="ctl" title="深浅模式:深色=发光叠加,浅色=纸面减色(墨吸光)。">
+        <div class="toggle-row"><label>浅色纸面模式</label><input type="checkbox" data-key="light"></div>
+      </div>
+    </section>
+
+    <section style="--lc:#9a55ef">
+      <h3>&#9316; 宿主装饰层 <span>CSS 图层 &middot; 排版</span></h3>
+      <div class="ctl" title="纸面颗粒纹理不透明度。">
+        <div class="row1"><label>纸纹颗粒</label><output>0.035</output></div>
+        <input type="range" data-key="grain" min="0" max="0.12" step="0.005" value="0.035" data-dec="3">
+      </div>
+      <div class="ctl" title="中央紫色柔光呼吸动画。">
+        <div class="toggle-row"><label>柔光呼吸</label><input type="checkbox" data-key="glow" checked></div>
+      </div>
+      <div class="ctl" title="标题混合模式:difference(与流体反差混合)或普通。">
+        <div class="toggle-row"><label>标题 difference 混合</label><input type="checkbox" data-key="blend" checked></div>
+      </div>
+      <div class="ctl" title="左上遥测面板显隐。">
+        <div class="toggle-row"><label>遥测面板</label><input type="checkbox" data-key="telemetry" checked></div>
+      </div>
+    </section>
+  </aside>
+
+  <div class="controls">
+    <button id="btn-pause" title="暂停/继续 (P)">暂停 P</button>
+    <button id="btn-clear" title="清空 (C)">清空 C</button>
+    <button id="btn-mode" title="深浅切换 (D)">浅色 D</button>
+    <button id="btn-panel" title="参数面板" style="display:none">面板</button>
+  </div>
+  <div id="tip">移动流墨 &middot; 轻点绽放 &middot; 右侧调参</div>
+
+<script>
+"use strict";
+
+/* ================================================================
+ * InkFlow — 「移动流墨」封装引擎(零依赖)
+ * 本页为实验室版:所有参数从外部状态对象实时读取(改对象即生效)。
+ *
+ * 数值求解管线(半拉格朗日平流、Jacobi 压力投影、涡量约束、高斯 splat 注入)
+ * 改编自 PavelDoGreat/WebGL-Fluid-Simulation(MIT License):
+ *   https://github.com/PavelDoGreat/WebGL-Fluid-Simulation
+ * 交互层、渲染层、浮力扩展与实验室 UI 为在其基础上的重写实现。
+ * 数值方法源自 Jos Stam, "Stable Fluids", SIGGRAPH 1999。
+ * 层级职责:1 数值求解 + 2 注入 API + 4 渲染显色(引擎内)
+ *          3 交互接线 + 5 宿主装饰(引擎外)
+ * ================================================================ */
+class InkFlow {
+  constructor(canvas, state) {
+    this.canvas = canvas;
+    // 传入 state 时直接引用:外部改字段即时生效(实验室的玩法)
+    this.CFG = state || {
+      curl: 28, pressure: 0.8, pressureIters: 20, velocityDiss: 0.25, densityDiss: 0.9, buoyancy: 0,
+      force: 6000, splatRadius: 0.22, inkStrength: 1, burstN: 9, burstForce: 1150,
+      bloomI: 0.9, bloomTh: 0.55, vignette: 0.28, dither: true, view: 0,
+    };
+    if (this.CFG.sim == null) this.CFG.sim = 128;
+    if (this.CFG.dye == null) this.CFG.dye = innerWidth < 720 ? 512 : 1024;
+    if (this.CFG.pressure == null) this.CFG.pressure = 0.8;
+
+    const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, stencil: false });
+    if (!gl || !gl.getExtension("EXT_color_buffer_float")) {
+      throw new Error("WebGL2 / EXT_color_buffer_float unavailable");
+    }
+    this.gl = gl;
+
+    /* ---------------- 着色器(GLSL ES 3.00) ---------------- */
+    const VS = `#version 300 es
+    in vec2 aPos; uniform vec2 texel; out vec2 vUv, vL, vR, vT, vB;
+    void main(){ vUv=aPos*.5+.5; vL=vUv-vec2(texel.x,0.); vR=vUv+vec2(texel.x,0.);
+      vT=vUv+vec2(0.,texel.y); vB=vUv-vec2(0.,texel.y); gl_Position=vec4(aPos,0.,1.); }`;
+    const HEAD = `#version 300 es
+    precision highp float; precision highp sampler2D; in vec2 vUv, vL, vR, vT, vB; out vec4 o;\n`;
+    const FS = {
+      splat: `uniform sampler2D uTarget; uniform float aspect, radius; uniform vec3 color; uniform vec2 point;
+        void main(){ vec2 p=vUv-point; p.x*=aspect; vec3 s=exp(-dot(p,p)/radius)*color;
+          o=vec4(texture(uTarget,vUv).xyz+s,1.); }`,
+      advect: `uniform sampler2D uVelocity, uSource; uniform vec2 simTexel; uniform float dt, diss;
+        void main(){ vec2 c=vUv-dt*texture(uVelocity,vUv).xy*simTexel;
+          o=texture(uSource,c)/(1.+diss*dt); }`,
+      divergence: `uniform sampler2D uVelocity;
+        void main(){ float L=texture(uVelocity,vL).x, R=texture(uVelocity,vR).x,
+          T=texture(uVelocity,vT).y, B=texture(uVelocity,vB).y; vec2 C=texture(uVelocity,vUv).xy;
+          if(vL.x<0.)L=-C.x; if(vR.x>1.)R=-C.x; if(vT.y>1.)T=-C.y; if(vB.y<0.)B=-C.y;
+          o=vec4(.5*(R-L+T-B),0.,0.,1.); }`,
+      curl: `uniform sampler2D uVelocity;
+        void main(){ float L=texture(uVelocity,vL).y, R=texture(uVelocity,vR).y,
+          T=texture(uVelocity,vT).x, B=texture(uVelocity,vB).x;
+          o=vec4(.5*(R-L-T+B),0.,0.,1.); }`,
+      vorticity: `uniform sampler2D uVelocity, uCurl; uniform float curl, dt;
+        void main(){ float L=texture(uCurl,vL).x, R=texture(uCurl,vR).x,
+          T=texture(uCurl,vT).x, B=texture(uCurl,vB).x, C=texture(uCurl,vUv).x;
+          vec2 f=.5*vec2(abs(T)-abs(B),abs(R)-abs(L)); f/=length(f)+1e-4; f*=curl*C; f.y*=-1.;
+          o=vec4(clamp(texture(uVelocity,vUv).xy+f*dt,-1000.,1000.),0.,1.); }`,
+      // 浮力扩展:染料浓度当温度,给速度场加向上的力(烟/火需要;墨=0 关闭)
+      buoy: `uniform sampler2D uVelocity, uDye; uniform float dt, strength;
+        void main(){ vec2 v=texture(uVelocity,vUv).xy; float d=min(length(texture(uDye,vUv).rgb),1.5);
+          v.y+=strength*dt*d; o=vec4(v,0.,1.); }`,
+      pressure: `uniform sampler2D uPressure, uDivergence;
+        void main(){ float L=texture(uPressure,vL).x, R=texture(uPressure,vR).x,
+          T=texture(uPressure,vT).x, B=texture(uPressure,vB).x;
+          o=vec4((L+R+B+T-texture(uDivergence,vUv).x)*.25,0.,0.,1.); }`,
+      gradient: `uniform sampler2D uPressure, uVelocity;
+        void main(){ float L=texture(uPressure,vL).x, R=texture(uPressure,vR).x,
+          T=texture(uPressure,vT).x, B=texture(uPressure,vB).x;
+          o=vec4(texture(uVelocity,vUv).xy-vec2(R-L,T-B),0.,1.); }`,
+      scale: `uniform sampler2D uTexture; uniform float value;
+        void main(){ o=value*texture(uTexture,vUv); }`,
+      prefilter: `uniform sampler2D uTexture; uniform vec3 curve; uniform float threshold;
+        void main(){ vec3 c=texture(uTexture,vUv).rgb; float br=max(c.r,max(c.g,c.b));
+          float rq=clamp(br-curve.x,0.,curve.y); rq=curve.z*rq*rq;
+          o=vec4(c*max(rq,br-threshold)/max(br,1e-4),1.); }`,
+      blur: `uniform sampler2D uTexture; uniform vec2 dir;
+        void main(){ vec3 s=texture(uTexture,vUv).rgb*.227;
+          s+=(texture(uTexture,vUv+dir*1.385)+texture(uTexture,vUv-dir*1.385)).rgb*.316;
+          s+=(texture(uTexture,vUv+dir*3.231)+texture(uTexture,vUv-dir*3.231)).rgb*.070;
+          o=vec4(s,1.); }`,
+      display: `uniform sampler2D uTexture, uBloom, uVel; uniform vec3 bg;
+        uniform float light, bloomI, vig; uniform int view, dither;
+        float hash(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
+        void main(){
+          if(view==1){ o=vec4(texture(uTexture,vUv).rgb,1.); return; }        // 原始染料场
+          if(view==2){ vec2 v=texture(uVel,vUv).xy;                            // 速度场可视化
+            o=vec4(vec3(abs(v.x)*.04,abs(v.y)*.04,.02*length(v))+.02,1.); return; }
+          vec3 c=texture(uTexture,vUv).rgb; vec3 b=texture(uBloom,vUv).rgb*bloomI;
+          float v_=mix(1.-vig,1.,smoothstep(1.15,.25,length(vUv-.5)));
+          vec3 dark=(bg+c+b)*v_; vec3 lite=bg-c-b*.35; vec3 col=mix(dark,lite,light);
+          if(dither==1) col+=(hash(gl_FragCoord.xy)-.5)/255.;
+          o=vec4(col,1.); }`,
+    };
+
+    const compile = (type, src) => {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      return s;
+    };
+    const vs = compile(gl.VERTEX_SHADER, VS);
+    this.P = {};
+    for (const k in FS) {
+      const p = gl.createProgram();
+      gl.attachShader(p, vs); gl.attachShader(p, compile(gl.FRAGMENT_SHADER, HEAD + FS[k]));
+      gl.bindAttribLocation(p, 0, "aPos"); gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+      const u = {};
+      for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) {
+        const info = gl.getActiveUniform(p, i);
+        u[info.name] = gl.getUniformLocation(p, info.name);
+      }
+      this.P[k] = { p, u };
+    }
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.enableVertexAttribArray(0);
+
+    /* ---------------- 帧缓冲 ---------------- */
+    const fbo = (w, h) => {
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+      const fb = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+      return { tex, fb, w, h, texel: [1 / w, 1 / h],
+        bind: (unit) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex); return unit; } };
+    };
+    const dbl = (w, h) => {
+      const d = { read: fbo(w, h), write: fbo(w, h) };
+      d.swap = () => { [d.read, d.write] = [d.write, d.read]; };
+      return d;
+    };
+    this._fbo = fbo; this._dbl = dbl;
+
+    this.pal = { bg: [0.03, 0.028, 0.05], inks: [[1, 0.3, 0.42]], light: 0 };
+    this.bloomBoost = 0;
+    this.stats = { fps: 0, dpr: 1, sim: "", dye: "", splats: 0, probe: 0 };
+    this.running = true; this.alive = true;
+    this.last = performance.now();
+    this._forceRebuild = false;
+
+    this._onResize = () => this.resize();
+    window.addEventListener("resize", this._onResize);
+    this._onVis = () => { document.hidden ? this.pause() : this.resume(); };
+    document.addEventListener("visibilitychange", this._onVis);
+    canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); this.pause(); });
+
+    this.resize();
+    this.raf = requestAnimationFrame((t) => this._loop(t));
+  }
+
+  /* ---------------- 公开 API ---------------- */
+  setPalette(p) {
+    this.pal = Object.assign({}, this.pal, p);
+    this._clearDye();
+    return this;
+  }
+  /** 模拟层/注入层参数实时读取 CFG;渲染层参数也走 CFG(view/bloomI/…) */
+  move(x, y, dx, dy, rgb) {
+    const CFG = this.CFG;
+    const a = this.canvas.width / this.canvas.height;
+    if (a < 1) dx *= a; else if (a > 1) dy /= a;
+    this._splatRaw(x, y, dx * CFG.force, dy * CFG.force,
+      this._inkColor(rgb, (this.pal.light ? 0.4 : 0.15) * CFG.inkStrength));
+    return this;
+  }
+  burst(x, y, rgbs) {
+    const CFG = this.CFG;
+    const aspect = this.canvas.width / this.canvas.height;
+    for (let i = 0; i < CFG.burstN; i++) {
+      const ang = (i / CFG.burstN) * Math.PI * 2 + Math.random() * 0.15;
+      const f = CFG.burstForce * (0.8 + Math.random() * 0.4);
+      const offset = this.pal.light ? 0.034 : 0.02;
+      const px = Math.min(1, Math.max(0, x + Math.cos(ang) * offset / aspect));
+      const py = Math.min(1, Math.max(0, y + Math.sin(ang) * offset));
+      this._splatRaw(px, py, Math.cos(ang) * f, Math.sin(ang) * f,
+        this._inkColor(rgbs[i % rgbs.length], (this.pal.light ? 0.42 : 1.6) * CFG.inkStrength),
+        this.pal.light ? 0.32 : 0.7);
+    }
+    this._splatRaw(x, y, 0, 0, this._inkColor(rgbs[0], (this.pal.light ? 0.12 : 3.2) * CFG.inkStrength),
+      this.pal.light ? 0.45 : 1.2);
+    this.bloomBoost = this.pal.light ? 0.3 : 1.1;
+    return this;
+  }
+  /** 改模拟/染料网格(重建 FBO) */
+  setGrids(sim, dye) {
+    this.CFG.sim = sim; this.CFG.dye = dye;
+    this._forceRebuild = true; this.resize();
+    return this;
+  }
+  clear() { this._clearDye(); return this; }
+  pause() { this.running = false; return this; }
+  resume() { this.running = true; this.last = performance.now(); return this; }
+  destroy() {
+    this.alive = false; this.running = false;
+    cancelAnimationFrame(this.raf);
+    window.removeEventListener("resize", this._onResize);
+    document.removeEventListener("visibilitychange", this._onVis);
+    const gl = this.gl;
+    for (const t of [this.dye, this.vel, this.pres]) {
+      if (!t) continue;
+      for (const b of [t.read, t.write]) { gl.deleteTexture(b.tex); gl.deleteFramebuffer(b.fb); }
+    }
+    for (const b of [this.div, this.curlF, this.bloomA, this.bloomB]) {
+      if (b) { gl.deleteTexture(b.tex); gl.deleteFramebuffer(b.fb); }
+    }
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+  }
+
+  /* ---------------- 内部实现 ---------------- */
+  _inkColor(rgb, k) {
+    const bg = this.pal.bg;
+    const c = this.pal.light
+      ? rgb.map((v, i) => Math.max(bg[i] - v, 0))
+      : rgb;
+    return c.map((v) => v * k);
+  }
+  _clearDye() {
+    const gl = this.gl;
+    const u = this._use("scale", this.dye.write);
+    gl.uniform1i(u.uTexture, this.dye.read.bind(0));
+    gl.uniform1f(u.value, 0);
+    this._blit(this.dye.write); this.dye.swap();
+  }
+  resize() {
+    const gl = this.gl;
+    const dpr = Math.min(devicePixelRatio || 1, 1.5);
+    const w = Math.floor(this.canvas.clientWidth * dpr);
+    const h = Math.floor(this.canvas.clientHeight * dpr);
+    if (!w || !h) return;
+    if (!this._forceRebuild && this.canvas.width === w && this.canvas.height === h && this.dye) return;
+    this._forceRebuild = false;
+    this.canvas.width = w; this.canvas.height = h;
+    this.stats.dpr = dpr.toFixed(2);
+    for (const t of [this.dye, this.vel, this.pres]) {
+      if (!t) continue;
+      for (const b of [t.read, t.write]) { gl.deleteTexture(b.tex); gl.deleteFramebuffer(b.fb); }
+    }
+    for (const b of [this.div, this.curlF, this.bloomA, this.bloomB]) {
+      if (b) { gl.deleteTexture(b.tex); gl.deleteFramebuffer(b.fb); }
+    }
+    const res = (r) => {
+      const a = this.canvas.width / this.canvas.height;
+      const big = Math.round(r * (a < 1 ? 1 / a : a));
+      return a >= 1 ? [big, r] : [r, big];
+    };
+    const [sw, sh] = res(this.CFG.sim), [dw, dh] = res(this.CFG.dye), [bw, bh] = res(256);
+    this.dye = this._dbl(dw, dh); this.vel = this._dbl(sw, sh);
+    this.div = this._fbo(sw, sh); this.curlF = this._fbo(sw, sh);
+    this.pres = this._dbl(sw, sh);
+    this.bloomA = this._fbo(bw, bh); this.bloomB = this._fbo(bw, bh);
+    this.stats.sim = sw + "\u00d7" + sh;
+    this.stats.dye = dw + "\u00d7" + dh;
+  }
+  _use(name, target, texel) {
+    const pr = this.P[name];
+    this.gl.useProgram(pr.p);
+    const t = texel || (target ? target.texel : [1 / this.canvas.width, 1 / this.canvas.height]);
+    if (pr.u.texel) this.gl.uniform2f(pr.u.texel, t[0], t[1]);
+    return pr.u;
+  }
+  _blit(target) {
+    const gl = this.gl;
+    if (target) { gl.viewport(0, 0, target.w, target.h); gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb); }
+    else { gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight); gl.bindFramebuffer(gl.FRAMEBUFFER, null); }
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+  _splatRaw(x, y, dx, dy, color, rmul = 1) {
+    const gl = this.gl, CFG = this.CFG;
+    const aspect = this.canvas.width / this.canvas.height;
+    let r = (CFG.splatRadius / 100) * rmul;
+    if (aspect > 1) r *= aspect;
+    let u = this._use("splat", this.vel.write);
+    gl.uniform1i(u.uTarget, this.vel.read.bind(0));
+    gl.uniform1f(u.aspect, aspect); gl.uniform1f(u.radius, r);
+    gl.uniform2f(u.point, x, y); gl.uniform3f(u.color, dx, dy, 0);
+    this._blit(this.vel.write); this.vel.swap();
+    u = this._use("splat", this.dye.write);
+    gl.uniform1i(u.uTarget, this.dye.read.bind(0));
+    gl.uniform1f(u.aspect, aspect); gl.uniform1f(u.radius, r);
+    gl.uniform2f(u.point, x, y);
+    gl.uniform3f(u.color, color[0], color[1], color[2]);
+    this._blit(this.dye.write); this.dye.swap();
+    this.stats.splats++;
+  }
+  _step(dt) {
+    const gl = this.gl, CFG = this.CFG;
+    gl.disable(gl.BLEND);
+    let u = this._use("curl", this.curlF);
+    gl.uniform1i(u.uVelocity, this.vel.read.bind(0));
+    this._blit(this.curlF);
+    u = this._use("vorticity", this.vel.write);
+    gl.uniform1i(u.uVelocity, this.vel.read.bind(0));
+    gl.uniform1i(u.uCurl, this.curlF.bind(1));
+    gl.uniform1f(u.curl, CFG.curl); gl.uniform1f(u.dt, dt);
+    this._blit(this.vel.write); this.vel.swap();
+    if (CFG.buoyancy > 0) {                      // 浮力扩展(烟/火)
+      u = this._use("buoy", this.vel.write);
+      gl.uniform1i(u.uVelocity, this.vel.read.bind(0));
+      gl.uniform1i(u.uDye, this.dye.read.bind(1));
+      gl.uniform1f(u.dt, dt); gl.uniform1f(u.strength, CFG.buoyancy);
+      this._blit(this.vel.write); this.vel.swap();
+    }
+    u = this._use("divergence", this.div);
+    gl.uniform1i(u.uVelocity, this.vel.read.bind(0));
+    this._blit(this.div);
+    u = this._use("scale", this.pres.write);
+    gl.uniform1i(u.uTexture, this.pres.read.bind(0));
+    gl.uniform1f(u.value, CFG.pressure);
+    this._blit(this.pres.write); this.pres.swap();
+    u = this._use("pressure", this.pres.write);
+    gl.uniform1i(u.uDivergence, this.div.bind(0));
+    for (let i = 0; i < CFG.pressureIters; i++) {
+      gl.uniform1i(u.uPressure, this.pres.read.bind(1));
+      this._blit(this.pres.write); this.pres.swap();
+    }
+    u = this._use("gradient", this.vel.write);
+    gl.uniform1i(u.uPressure, this.pres.read.bind(0));
+    gl.uniform1i(u.uVelocity, this.vel.read.bind(1));
+    this._blit(this.vel.write); this.vel.swap();
+    u = this._use("advect", this.vel.write);
+    gl.uniform2f(u.simTexel, this.vel.read.texel[0], this.vel.read.texel[1]);
+    gl.uniform1i(u.uVelocity, this.vel.read.bind(0));
+    gl.uniform1i(u.uSource, this.vel.read.bind(0));
+    gl.uniform1f(u.dt, dt); gl.uniform1f(u.diss, CFG.velocityDiss);
+    this._blit(this.vel.write); this.vel.swap();
+    u = this._use("advect", this.dye.write);
+    gl.uniform2f(u.simTexel, this.vel.read.texel[0], this.vel.read.texel[1]);
+    gl.uniform1i(u.uVelocity, this.vel.read.bind(0));
+    gl.uniform1i(u.uSource, this.dye.read.bind(1));
+    gl.uniform1f(u.dt, dt); gl.uniform1f(u.diss, CFG.densityDiss);
+    this._blit(this.dye.write); this.dye.swap();
+  }
+  _bloom() {
+    const gl = this.gl, CFG = this.CFG;
+    const th = CFG.bloomTh, knee = th * 0.7 + 1e-4;
+    let u = this._use("prefilter", this.bloomA);
+    gl.uniform1i(u.uTexture, this.dye.read.bind(0));
+    gl.uniform3f(u.curve, th - knee, knee * 2, 0.25 / knee);
+    gl.uniform1f(u.threshold, th);
+    this._blit(this.bloomA);
+    u = this._use("blur", this.bloomB);
+    for (let i = 0; i < 4; i++) {
+      const s = i + 1;
+      gl.uniform2f(u.dir, this.bloomA.texel[0] * s, 0);
+      gl.uniform1i(u.uTexture, this.bloomA.bind(0));
+      this._blit(this.bloomB);
+      gl.uniform2f(u.dir, 0, this.bloomA.texel[1] * s);
+      gl.uniform1i(u.uTexture, this.bloomB.bind(0));
+      this._blit(this.bloomA);
+    }
+  }
+  _render() {
+    const gl = this.gl, CFG = this.CFG;
+    this._bloom();
+    const u = this._use("display", null, this.dye.read.texel);
+    gl.uniform1i(u.uTexture, this.dye.read.bind(0));
+    gl.uniform1i(u.uBloom, this.bloomA.bind(1));
+    gl.uniform1i(u.uVel, this.vel.read.bind(2));
+    gl.uniform3f(u.bg, this.pal.bg[0], this.pal.bg[1], this.pal.bg[2]);
+    gl.uniform1f(u.light, this.pal.light);
+    gl.uniform1f(u.bloomI, CFG.bloomI + this.bloomBoost);
+    gl.uniform1f(u.vig, CFG.vignette);
+    gl.uniform1i(u.view, +CFG.view || 0);
+    gl.uniform1i(u.dither, CFG.dither ? 1 : 0);
+    this._blit(null);
+    // 渲染健康探针:读取画布中心 8×8 像素亮度总和(染料可见性诊断)
+    this._probeBuf = this._probeBuf || new Uint8Array(8 * 8 * 4);
+    const cx = Math.max(0, Math.floor(gl.drawingBufferWidth / 2) - 4);
+    const cy = Math.max(0, Math.floor(gl.drawingBufferHeight / 2) - 4);
+    gl.readPixels(cx, cy, 8, 8, gl.RGBA, gl.UNSIGNED_BYTE, this._probeBuf);
+    let probe = 0;
+    for (let i = 0; i < this._probeBuf.length; i += 4) probe += this._probeBuf[i] + this._probeBuf[i + 1] + this._probeBuf[i + 2];
+    this.stats.probe = probe;
+  }
+  _loop(now) {
+    if (!this.alive) return;
+    const dt = Math.min((now - this.last) / 1000, 1 / 60);
+    this.last = now;
+    this.resize();
+    if (this.running) {
+      if (dt > 0) this.stats.fps = this.stats.fps * 0.92 + (1 / dt) * 0.08;
+      this._step(dt);
+      this._render();
+      this.bloomBoost *= 0.94;
+    }
+    this.raf = requestAnimationFrame((t) => this._loop(t));
+  }
+}
+window.InkFlow = InkFlow;
+
+/* ================================================================
+ * 宿主:状态对象 S(引擎实时读)+ 交互层 + 实验室 UI
+ * ================================================================ */
+(() => {
+  const canvas = document.getElementById("ink-canvas");
+  const tip = document.getElementById("tip");
+  const $ = (id) => document.getElementById(id);
+  const tv = {
+    delta: $("tv-delta"), force: $("tv-force"), misc2: $("tv-misc2"),
+    sw: $("tv-sw"), hex: $("tv-hex"), bar: $("tv-bar"), fps: $("tv-fps"),
+    res: $("tv-res"), splats: $("tv-splats"), probe: $("tv-probe"), misc: $("tv-misc"), status: $("tv-status"),
+  };
+  const tvPanel = $("tv-panel"), grainEl = $("grain"), glowEl = $("glow-bg");
+  const btnPause = $("btn-pause"), btnClear = $("btn-clear"), btnMode = $("btn-mode"), btnPanel = $("btn-panel");
+
+  const hex = (v) => [1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16) / 255);
+  const toHex = (rgb) => "#" + rgb.map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
+  const RAINBOW = ["#ff4d6d", "#ffb347", "#ffe156", "#2ec4b6", "#4cc9f0", "#4361ee", "#9b5de5"].map(hex);
+
+  /* ---- 全局状态:引擎直接引用,改字段即时生效 ---- */
+  const S = {
+    // ① 数值求解层
+    curl: 28, pressure: 0.8, pressureIters: 20, velocityDiss: 0.25, densityDiss: 0.9, buoyancy: 0,
+    simRes: 128, dyeRes: innerWidth < 720 ? 512 : 1024,
+    // ② 注入层
+    force: 6000, splatRadius: 0.22, inkStrength: 1, burstN: 9, burstForce: 1150,
+    // ③ 交互层
+    threshold: 0.0005, merge: true, colorCycle: 40, emitter: "off",
+    // ④ 渲染显色层
+    view: 0, bloomI: 0.9, bloomTh: 0.55, vignette: 0.28, dither: true, light: 0,
+    // ⑤ 宿主装饰层
+    grain: 0.035, glow: true, blend: true, telemetry: true,
+    // 调色板背景(预设写入)
+    bgDark: [0.03, 0.028, 0.05], bgLight: [0.988, 0.98, 1.0],
+  };
+
+  /* ---- 跨层预设:同一求解器的不同配方 ---- */
+  const PRESETS = {
+    ink: {
+      params: { curl: 28, pressureIters: 20, velocityDiss: 0.25, densityDiss: 0.9, buoyancy: 0,
+        force: 6000, splatRadius: 0.22, inkStrength: 1, burstN: 9, burstForce: 1150,
+        view: 0, bloomI: 0.9, bloomTh: 0.55, vignette: 0.28, light: 0, emitter: "off" },
+      inks: RAINBOW, bg: [0.03, 0.028, 0.05],
+    },
+    smoke: {
+      params: { curl: 5, pressureIters: 16, velocityDiss: 1.5, densityDiss: 0.12, buoyancy: 70,
+        force: 3000, splatRadius: 0.4, inkStrength: 0.6, burstN: 7, burstForce: 500,
+        view: 0, bloomI: 0.45, bloomTh: 0.5, vignette: 0.15, light: 0, emitter: "chimney" },
+      inks: [[0.6, 0.6, 0.66], [0.45, 0.45, 0.52], [0.75, 0.75, 0.8], [0.55, 0.55, 0.62]],
+      bg: [0.02, 0.02, 0.026],
+    },
+    fire: {
+      params: { curl: 12, pressureIters: 20, velocityDiss: 0.6, densityDiss: 1.7, buoyancy: 230,
+        force: 2500, splatRadius: 0.28, inkStrength: 0.9, burstN: 9, burstForce: 900,
+        view: 0, bloomI: 1.8, bloomTh: 0.45, vignette: 0.2, light: 0, emitter: "chimney" },
+      inks: [[1, 0.22, 0.04], [1, 0.45, 0.08], [1, 0.68, 0.15], [1, 0.85, 0.3]],
+      bg: [0.02, 0.008, 0.004],
+    },
+  };
+
+  /* ---- 引擎启动 ---- */
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  const fallback = (msg) => {
+    document.documentElement.classList.add("no-fluid");
+    canvas.style.display = "none";
+    tip.textContent = msg;
+    if (tv.status) tv.status.textContent = "已降级 · " + msg;
+  };
+  let ink = null;
+  if (reduced.matches) fallback("静态降级 (prefers-reduced-motion)");
+  else {
+    try { ink = new InkFlow(canvas, S); }
+    catch (err) { console.warn("InkFlow unavailable:", err); fallback("WebGL2 不可用"); }
+  }
+  if (!ink) return;
+
+  S.sim = S.simRes; S.dye = S.dyeRes;
+  ink.setGrids(S.simRes, S.dyeRes);
+  ink.setPalette({ bg: S.bgDark, inks: RAINBOW, light: 0 });
+  tv.status.textContent = "WebGL2 \u00b7 RGBA16F \u00b7 循环运行中";
+
+  /* ---- ③ 交互层:pointer → Δ → 注入(与 UI/发射器共用一条管线) ---- */
+  let hue = 0;
+  const pick = () => {
+    const inks = ink.pal.inks.length ? ink.pal.inks : [[1, 0.3, 0.42]];
+    const step = Math.max(1, S.colorCycle | 0);
+    return inks[(hue = (hue + 1) % (inks.length * step)) / step | 0];
+  };
+  let previous = null, pending = null, frame = null;
+  let movesThisFrame = 0;
+  let telemetry = { dx: 0, dy: 0, merged: 0, color: RAINBOW[0] };
+
+  const flush = () => {
+    frame = null;
+    const mv = pending; pending = null;
+    if (mv) {
+      ink.move(mv.x, mv.y, mv.dx, mv.dy, mv.color);
+      telemetry = { dx: mv.dx, dy: mv.dy, merged: movesThisFrame, color: mv.color };
+    }
+    movesThisFrame = 0;
+  };
+  function queueMove(x, y, dx, dy, color) {
+    if (S.merge) {
+      pending = { x, y, dx: dx + (pending?.dx || 0), dy: dy + (pending?.dy || 0), color };
+      if (frame === null) frame = requestAnimationFrame(flush);
+    } else {
+      ink.move(x, y, dx, dy, color);
+      telemetry = { dx, dy, merged: 1, color };
+    }
+  }
+
+  const isUI = (t) => t.closest && t.closest("button, a, input, select, textarea, #tv-panel, #lab");
+  window.addEventListener("pointermove", (e) => {
+    if (e.isPrimary === false || isUI(e.target)) { previous = null; return; }
+    const point = { x: e.clientX / innerWidth, y: 1 - e.clientY / innerHeight };
+    if (previous) {
+      const dx = point.x - previous.x, dy = point.y - previous.y;
+      if (Math.abs(dx) + Math.abs(dy) > S.threshold) {
+        movesThisFrame++;
+        queueMove(point.x, point.y, dx, dy, pick());
+      }
+    }
+    previous = point;
+  }, { passive: true });
+  window.addEventListener("pointerdown", (e) => {
+    if (e.isPrimary === false || e.button !== 0 || isUI(e.target)) return;
+    ink.burst(e.clientX / innerWidth, 1 - e.clientY / innerHeight,
+      [...(ink.pal.inks.length ? ink.pal.inks : RAINBOW)].sort(() => Math.random() - 0.5));
+  }, { passive: true });
+  const reset = () => { previous = pending = null; if (frame !== null) cancelAnimationFrame(frame); frame = null; };
+  document.addEventListener("pointerleave", reset);
+  window.addEventListener("pointerup", (e) => { if (e.pointerType !== "mouse") reset(); });
+  window.addEventListener("pointercancel", reset);
+  window.addEventListener("blur", reset);
+
+  /* ---- ③ 自动发射器:不碰鼠标也能看效果(走同一条注入管线) ---- */
+  let emitterRaf = 0, emitT = 0, prevEmit = null, lastChim = 0;
+  function restartEmitter() {
+    if (emitterRaf) { cancelAnimationFrame(emitterRaf); emitterRaf = 0; }
+    prevEmit = null; emitT = 0;
+    if (S.emitter !== "off") emitterRaf = requestAnimationFrame(emitterStep);
+  }
+  function emitterStep(now) {
+    if (S.emitter === "off") { emitterRaf = 0; return; }
+    if (S.emitter === "tour") {
+      emitT += 0.016;
+      const pt = { x: 0.5 + 0.34 * Math.sin(emitT * 1.1), y: 0.5 + 0.30 * Math.sin(emitT * 0.83 + 1.7) };
+      if (prevEmit) {
+        const dx = pt.x - prevEmit.x, dy = pt.y - prevEmit.y;
+        if (Math.abs(dx) + Math.abs(dy) > S.threshold) queueMove(pt.x, pt.y, dx, dy, pick());
+      }
+      prevEmit = pt;
+    } else if (S.emitter === "chimney" && now - lastChim > 45) {
+      lastChim = now;
+      const x = 0.5 + 0.10 * Math.sin(now * 0.0007) + (Math.random() - 0.5) * 0.03;
+      queueMove(x, 0.05, (Math.random() - 0.5) * 0.12, 0.05 + Math.random() * 0.08, pick());
+    }
+    emitterRaf = requestAnimationFrame(emitterStep);
+  }
+
+  /* ---- 遥测刷新 ---- */
+  const fmtF = (v) => (v >= 0 ? "+" : "") + v.toFixed(3);
+  const EMITTER_LABEL = { off: "关", tour: "巡游中", chimney: "烟囱中" };
+  setInterval(() => {
+    const s = ink.stats;
+    tv.delta.textContent = telemetry.dx.toFixed(4) + ", " + telemetry.dy.toFixed(4);
+    tv.force.textContent = fmtF(telemetry.dx * S.force) + ", " + fmtF(telemetry.dy * S.force);
+    tv.misc2.textContent = telemetry.merged + " / " + (hue | 0);
+    tv.hex.textContent = toHex(telemetry.color);
+    tv.sw.style.background = toHex(telemetry.color);
+    const mag = Math.abs(telemetry.dx) + Math.abs(telemetry.dy);
+    tv.bar.style.width = Math.min(mag * 2000, 100).toFixed(1) + "%";
+    tv.fps.textContent = Math.round(s.fps) + " / " + s.dpr;
+    tv.res.textContent = s.sim + " \u2192 " + s.dye;
+    tv.splats.textContent = s.splats;
+    tv.probe.textContent = s.probe;
+    tv.misc.textContent = (EMITTER_LABEL[S.emitter] || S.emitter) + " / " + (S.merge ? "合并" : "直发");
+  }, 150);
+
+  /* ---- 深浅模式 ---- */
+  function setMode(v) {
+    S.light = v ? 1 : 0;
+    ink.setPalette({ light: S.light, bg: S.light ? S.bgLight : S.bgDark });
+    document.body.classList.toggle("light", !!S.light);
+    btnMode.textContent = S.light ? "\u6df1\u8272 D" : "\u6d45\u8272 D";
+  }
+
+  /* ---- 实验室 UI 绑定:data-key → S 实时写入 ---- */
+  const inputs = Array.from(document.querySelectorAll("#lab [data-key]"));
+  const decOf = (el) => {
+    if (el.dataset.dec !== undefined) return +el.dataset.dec;
+    if (el.type === "range" && +el.step < 1) return (+el.step < 0.01 ? 4 : 2);
+    return 0;
+  };
+  const labelOf = (el) => el.closest(".ctl")?.querySelector("output");
+  const textOf = (el, v) => {
+    if (typeof v === "boolean") return v ? "\u5f00" : "\u5173";
+    if (typeof v === "number") return v.toFixed(decOf(el));
+    if (el.tagName === "SELECT") return el.selectedOptions[0]?.textContent.split("\u00b7")[0]?.trim() || String(v);
+    return String(v);
+  };
+  function applySideEffect(key) {
+    if (key === "simRes" || key === "dyeRes") ink.setGrids(+S.simRes, +S.dyeRes);
+    else if (key === "light") setMode(!!S.light);
+    else if (key === "emitter") restartEmitter();
+    else if (key === "telemetry") tvPanel.style.display = S.telemetry ? "" : "none";
+    else if (key === "grain") grainEl.style.opacity = S.grain;
+    else if (key === "glow") glowEl.style.display = S.glow ? "" : "none";
+    else if (key === "blend") document.body.classList.toggle("no-blend", !S.blend);
+  }
+  inputs.forEach((el) => {
+    el.addEventListener("input", () => {
+      let v;
+      if (el.type === "checkbox") v = el.checked;
+      else if (el.tagName === "SELECT") v = el.dataset.num !== undefined ? +el.value : el.value;
+      else v = +el.value;
+      S[el.dataset.key] = v;
+      const out = labelOf(el);
+      if (out) out.textContent = textOf(el, v);
+      applySideEffect(el.dataset.key);
+    });
+  });
+  function syncUI() {
+    inputs.forEach((el) => {
+      const v = S[el.dataset.key];
+      if (el.type === "checkbox") el.checked = !!v;
+      else el.value = v;
+      const out = labelOf(el);
+      if (out) out.textContent = textOf(el, v);
+    });
+  }
+
+  /* ---- 预设 ---- */
+  const presetBtns = Array.from(document.querySelectorAll(".presets button"));
+  function applyPreset(name) {
+    const p = PRESETS[name];
+    if (!p) return;
+    Object.assign(S, p.params);
+    S.bgDark = p.bg;
+    ink.setPalette({ bg: S.light ? S.bgLight : S.bgDark, inks: p.inks, light: S.light });
+    document.body.classList.toggle("light", !!S.light);
+    btnMode.textContent = S.light ? "\u6df1\u8272 D" : "\u6d45\u8272 D";
+    restartEmitter();
+    syncUI();
+    presetBtns.forEach((b) => b.classList.toggle("active", b.dataset.preset === name));
+  }
+  presetBtns.forEach((b) => b.addEventListener("click", () => applyPreset(b.dataset.preset)));
+
+  /* ---- 按钮 / 快捷键 ---- */
+  const togglePause = () => {
+    const paused = !ink.running;
+    paused ? ink.pause() : ink.resume();
+    btnPause.textContent = paused ? "\u7ee7\u7eed P" : "\u6682\u505c P";
+    tv.status.textContent = paused ? "\u5df2\u6682\u505c" : "WebGL2 \u00b7 RGBA16F \u00b7 \u5faa\u73af\u8fd0\u884c\u4e2d";
+  };
+  btnPause.addEventListener("click", togglePause);
+  btnClear.addEventListener("click", () => ink.clear());
+  btnMode.addEventListener("click", () => setMode(!S.light));
+  if (matchMedia("(max-width: 900px)").matches) {
+    btnPanel.style.display = "";
+    btnPanel.addEventListener("click", () => $("lab").classList.toggle("show"));
+  }
+  window.addEventListener("keydown", (e) => {
+    if (e.repeat) return;
+    if (e.key === "d" || e.key === "D") setMode(!S.light);
+    else if (e.key === "p" || e.key === "P") togglePause();
+    else if (e.key === "c" || e.key === "C") ink.clear();
+  });
+
+  syncUI();
+})();
+</script>
+</body>
+</html>
